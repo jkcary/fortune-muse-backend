@@ -5,6 +5,7 @@ import { config } from '../../config.js';
 import { one, pool } from '../../db/pool.js';
 import { requireUser } from '../../lib/auth.js';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { sha256 } from '../../lib/security.js';
 import { markOrderPaid, applyRefundStatus } from '../readings/service.js';
 import { getStripe } from './stripe.js';
 
@@ -52,10 +53,21 @@ export default async function paymentRoutes(app: FastifyInstance) {
   // Local development only: stands in for Stripe Checkout.
   app.post('/payments/dev/confirm', async (req) => {
     if (!config.devPayments) throw notFound();
-    const me = await requireUser(req);
     const { orderId } = z.object({ orderId: z.string().uuid() }).parse(req.body);
-    const o = await one(pool, `SELECT id FROM orders WHERE id=$1 AND user_id=$2 AND provider='dev'`, [orderId, me.id]);
-    if (!o) throw badRequest('unknown_order');
+    if (req.headers.authorization) {
+      const me = await requireUser(req);
+      const o = await one(pool, `SELECT id FROM orders WHERE id=$1 AND user_id=$2 AND provider='dev'`, [orderId, me.id]);
+      if (!o) throw badRequest('unknown_order');
+    } else {
+      const token = req.headers['x-oracle-token'];
+      if (typeof token !== 'string' || !token) throw badRequest('unknown_order');
+      const o = await one(
+        pool,
+        `SELECT o.id FROM orders o JOIN oracle_casts c ON c.order_id=o.id WHERE o.id=$1 AND o.user_id IS NULL AND o.provider='dev' AND c.token_hash=$2`,
+        [orderId, sha256(token)],
+      );
+      if (!o) throw badRequest('unknown_order');
+    }
     await markOrderPaid(orderId);
     return { ok: true };
   });

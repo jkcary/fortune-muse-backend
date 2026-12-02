@@ -165,10 +165,10 @@ describe("oracle experience and delivery", () => {
       await pool.query("SELECT count(*)::int AS n FROM oracle_casts")
     ).rows[0].n;
     for (const [language, expected] of [
-      ["en-US", "Thank you"],
-      ["en-GB", "Thank you"],
-      ["zh-Hans", "谢谢"],
-      ["zh-Hant", "謝謝"],
+      ["en-US", "city and country"],
+      ["en-GB", "city and country"],
+      ["zh-Hans", "哪个城市、哪个国家"],
+      ["zh-Hant", "哪個城市、哪個國家"],
     ]) {
       const turns: { role: string; text: string }[] = [];
       for (const [index, text] of [
@@ -451,8 +451,8 @@ describe("oracle experience and delivery", () => {
     expect(result.premiumStatus).toBe("ready");
     expect(result.basis).toEqual(basis);
     expect(result.premium.generator).toBe("mock");
-    expect(result.premium.actionGuideVersion).toBe("crystal-1");
-    expect(result.premium.action).toContain("4. Check");
+    expect(result.premium.actionGuideVersion).toBe("crystal-2");
+    expect(result.premium.action).toContain("4. Finish");
     const originalInterpretation = result.premium.interpretation;
     await pool.query(
       "UPDATE oracle_casts SET premium_json=(premium_json - 'actionGuideVersion') || '{\"action\":\"Old action\"}'::jsonb WHERE id=$1",
@@ -474,7 +474,7 @@ describe("oracle experience and delivery", () => {
       payload: {},
     });
     expect(refined.statusCode, refined.body).toBe(200);
-    expect(refined.json().cast.premium.action).toContain("4. Check");
+    expect(refined.json().cast.premium.action).toContain("4. Finish");
     expect(refined.json().cast.premium.interpretation).toBe(
       originalInterpretation,
     );

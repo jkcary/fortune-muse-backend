@@ -27,6 +27,7 @@ import { PreparationBody, prepareReading } from "./preparation.js";
 import { ReviewBody, organizeReview } from "./review.js";
 import { refineActionGuide } from "./actionGuide.js";
 const PRICE = 299;
+const PACK5_PRICE = 999;
 const Id = z.object({ id: z.string().uuid() });
 async function identity(req: FastifyRequest) {
   return req.headers.authorization ? requireUser(req) : null;
@@ -561,13 +562,19 @@ export default async function oracleRoutes(app: FastifyInstance) {
     });
   });
   app.post("/oracle/casts/:id/upgrade", async (req) => {
-    const me = await requireVerified(req);
     const body = z
       .object({
         digitalContentConsent: z.literal(true),
         useVoucher: z.boolean().default(false),
+        plan: z.enum(["single", "pack5"]).default("single"),
+        guestEmail: z.string().trim().email().max(254).optional(),
       })
       .parse(req.body);
+    const me = req.headers.authorization ? await requireUser(req) : null;
+    if (!me && (!body.guestEmail || body.plan === "pack5" || body.useVoucher)) {
+      await requireUser(req);
+    }
+    const targetAmount = body.plan === "pack5" ? PACK5_PRICE : PRICE;
     const result = await tx(async (c) => {
       const { row } = await access(req, c, true);
       if (!row.basis_json)
@@ -579,17 +586,30 @@ export default async function oracleRoutes(app: FastifyInstance) {
         if (
           existing &&
           !["canceled", "failed", "refunded"].includes(existing.status)
-        )
-          return { row, order: existing };
+        ) {
+          if (
+            existing.status === "pending" &&
+            existing.provider === "dev" &&
+            !body.useVoucher &&
+            existing.amount !== targetAmount
+          ) {
+            await c.query(
+              "UPDATE orders SET status='canceled',updated_at=now() WHERE id=$1",
+              [existing.id],
+            );
+          } else {
+            return { row, order: existing };
+          }
+        }
       }
-      const u = await one(
-        c,
-        "SELECT email,email_verified FROM users WHERE id=$1",
-        [me.id],
-      );
-      const comp = isSuper(u!);
+      const u = me
+        ? await one(c, "SELECT email,email_verified FROM users WHERE id=$1", [
+            me.id,
+          ])
+        : null;
+      const comp = u ? isSuper(u) : false;
       let voucherId: string | null = null;
-      if (body.useVoucher && !comp) {
+      if (me && body.useVoucher && !comp) {
         const v = await one(
           c,
           `UPDATE inventory SET used_at=now() WHERE id=(SELECT id FROM inventory WHERE user_id=$1 AND reward_id='free-reading' AND used_at IS NULL LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`,
@@ -611,22 +631,24 @@ export default async function oracleRoutes(app: FastifyInstance) {
         c,
         `INSERT INTO orders(user_id,provider,amount,status,voucher_inventory_id) VALUES($1,$2,$3,$4,$5) RETURNING *`,
         [
-          me.id,
+          me?.id ?? null,
           provider,
-          paid ? 0 : PRICE,
+          paid ? 0 : targetAmount,
           paid ? "paid" : "pending",
           voucherId,
         ],
       );
-      await c.query(
-        `INSERT INTO consents(user_id,type,version) VALUES($1,'digital_content','oracle-2026-11-02') ON CONFLICT DO NOTHING`,
-        [me.id],
-      );
+      if (me) {
+        await c.query(
+          `INSERT INTO consents(user_id,type,version) VALUES($1,'digital_content','oracle-2026-11-02') ON CONFLICT DO NOTHING`,
+          [me.id],
+        );
+      }
       const updated = await one(
         c,
-        `UPDATE oracle_casts SET user_id=$2,order_id=$3,premium_status=$4,premium_json=NULL,
-        expires_at=CASE WHEN private_mode THEN now()+interval '24 hours' ELSE NULL END WHERE id=$1 RETURNING *`,
-        [row.id, me.id, order.id, paid ? "queued" : "awaiting_payment"],
+        `UPDATE oracle_casts SET user_id=COALESCE($2,user_id),order_id=$3,premium_status=$4,premium_json=NULL,
+        expires_at=CASE WHEN $2 IS NULL OR private_mode THEN now()+interval '24 hours' ELSE NULL END WHERE id=$1 RETURNING *`,
+        [row.id, me?.id ?? null, order.id, paid ? "queued" : "awaiting_payment"],
       );
       await c.query(
         `DELETE FROM delivery_jobs WHERE kind='oracle' AND subject_id=$1 AND state IN ('done','failed')`,
@@ -648,14 +670,13 @@ export default async function oracleRoutes(app: FastifyInstance) {
         payment: { type: "dev", orderId: order.id, amount: order.amount },
       };
     const stripe = getStripe();
+    const customerEmail = me
+      ? (await one(pool, "SELECT email FROM users WHERE id=$1", [me.id]))!.email
+      : body.guestEmail!;
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
-        customer_email: (await one(
-          pool,
-          "SELECT email FROM users WHERE id=$1",
-          [me.id],
-        ))!.email,
+        customer_email: customerEmail,
         line_items: [
           {
             quantity: 1,
@@ -663,11 +684,18 @@ export default async function oracleRoutes(app: FastifyInstance) {
               currency: "usd",
               unit_amount: order.amount,
               tax_behavior: "exclusive",
-              product_data: {
-                name: "ORACLE ONE · Deep Reading",
-                description:
-                  "Personalized I Ching interpretation and two follow-up questions. Entertainment and reflection.",
-              },
+              product_data:
+                order.amount === PACK5_PRICE
+                  ? {
+                      name: "ORACLE ONE · 5-Reading Pack",
+                      description:
+                        "Unlocks this deep I Ching reading plus 4 permanent reading credits that never expire. No subscription.",
+                    }
+                  : {
+                      name: "ORACLE ONE · Deep Reading",
+                      description:
+                        "Personalized I Ching interpretation and two follow-up questions. Entertainment and reflection.",
+                    },
             },
           },
         ],
@@ -689,7 +717,6 @@ export default async function oracleRoutes(app: FastifyInstance) {
     };
   });
   app.post("/oracle/casts/:id/cancel-checkout", async (req) => {
-    await requireUser(req);
     const { row } = await access(req);
     const order = row.order_id
       ? await one(pool, "SELECT * FROM orders WHERE id=$1", [row.order_id])

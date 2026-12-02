@@ -41,7 +41,10 @@ describe("clear action guides", () => {
       model: "test",
     });
     vi.mocked(one).mockResolvedValue({ id: "test-action" });
-    const original = row();
+    const original = {
+      ...row(),
+      premium_json: { ...row().premium_json, actionGuideVersion: "crystal-1" },
+    };
     await refineActionGuide(original, "zh-Hans");
     const request = vi.mocked(generateJson).mock.calls[0][1];
     expect(request.system).toContain("American English");

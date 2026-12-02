@@ -22,13 +22,22 @@ export interface OracleDoor {
   tradeoff: string;
   experiment: string;
 }
+export interface OracleCafe {
+  name: string;
+  address: string;
+  website: string;
+  mapsUrl: string;
+  drink?: string;
+}
 export interface OracleGlimpse {
   language: "en-US" | "en-GB" | "zh-Hans" | "zh-Hant";
   reflection: string;
   question: string;
+  deepTeaser?: string;
   doors: [OracleDoor, OracleDoor];
   aiGenerated: boolean;
   generator: string;
+  cafe?: OracleCafe;
 }
 export type JourneyStatus = "planned" | "tried" | "waiting" | "paused";
 export interface OracleDoorExerciseContent {

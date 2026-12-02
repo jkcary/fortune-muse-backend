@@ -6,6 +6,7 @@ import { generateJson } from "../ai/llm.js";
 import { makesGuarantee, screenQuestion } from "../safety/safety.js";
 import { ORACLE_LANGUAGE, ORACLE_RULES } from "./generation.js";
 import type { OracleGlimpse } from "./contracts.js";
+import { getLocalContext, LOCAL_CONTEXT_INSTRUCTIONS } from "./localContext.js";
 
 const Door = z
   .object({
@@ -19,6 +20,7 @@ const Output = z
   .object({
     reflection: z.string().trim().min(10).max(500),
     question: z.string().trim().min(5).max(200),
+    deepTeaser: z.string().trim().min(5).max(180).optional(),
     doors: z.tuple([Door, Door]),
   })
   .strict();
@@ -44,23 +46,23 @@ export function editorialGlimpse(language: Lang, love: boolean): OracleGlimpse {
           {
             title: love ? "Make room to listen" : "Learn a little more",
             perspective: love
-              ? "Explore what matters to each of you through a conversation you both want to have."
-              : "Explore the choice by gathering one missing piece of information.",
-            tradeoff: "This takes time, and the answer may still be uncertain.",
+              ? "A conversation might help you see what matters to both of you."
+              : "One missing fact might make this choice easier.",
+            tradeoff: "You might need to wait for an answer.",
             experiment: love
-              ? "Write one open question you could ask in a welcome, unhurried conversation."
-              : "Write down one unknown about your choice and one person you could ask about it.",
+              ? "Jot down one thing you’d like to ask when you both have time."
+              : "Try writing down one thing you don’t know yet and who you could ask.",
           },
           {
             title: love ? "Name your own needs" : "Try a smaller version",
             perspective: love
-              ? "Explore what you need and what boundaries you want to communicate."
-              : "Explore what you can learn through a small, reversible step.",
+              ? "It might help to put what you need into words first."
+              : "A quick trial might tell you whether the idea is worth more time.",
             tradeoff:
-              "A small experiment will not answer every part of the question.",
+              "Think of it as a first clue.",
             experiment: love
               ? "Write one sentence beginning: I would feel more comfortable if…"
-              : "Choose a ten-minute experiment that costs nothing and creates no commitment.",
+              : "Pick one thing you can try in ten minutes for free, then see what you learn.",
           },
         ],
       }
@@ -73,22 +75,22 @@ export function editorialGlimpse(language: Lang, love: boolean): OracleGlimpse {
             {
               title: love ? "留一點空間傾聽" : "先多了解一點",
               perspective: love
-                ? "透過雙方都願意的對話，了解彼此在乎什麼。"
-                : "先找出一項缺少的資訊，再重新看待選擇。",
-              tradeoff: "這需要時間，也可能暫時得不到明確答案。",
+                ? "找個兩個人都想聊的時候，也許能更懂彼此在意什麼。"
+                : "有時多知道一件事，就比較好選了。",
+              tradeoff: "答案可能得等一下。",
               experiment: love
-                ? "寫下一個可以在合適時機提出的開放式問題。"
-                : "寫下一項尚未確認的資訊，以及可以向誰了解。",
+                ? "先寫下一個你想問的問題，等兩人都有空再聊。"
+                : "先寫下你還想知道的一件事，再想想可以問誰。",
             },
             {
               title: love ? "說清自己的需要" : "先試一小步",
               perspective: love
-                ? "探索自己的需要，以及希望表達的界線。"
-                : "用一個可撤回的小嘗試，了解自己的真實感受。",
-              tradeoff: "一個小嘗試，無法回答問題的所有部分。",
+                ? "先想想你想要什麼，又有哪些事你希望對方尊重。"
+                : "可以先試一點點，看看這個想法值不值得再花時間。",
+              tradeoff: "先把它當作一個線索就好。",
               experiment: love
                 ? "補完這句話：如果能夠……，我會感到更自在。"
-                : "選一個十分鐘內能完成、不花錢也不作承諾的小嘗試。",
+                : "挑一件十分鐘內能做、也不用花錢的事試試。",
             },
           ],
         }
@@ -100,22 +102,22 @@ export function editorialGlimpse(language: Lang, love: boolean): OracleGlimpse {
             {
               title: love ? "留一点空间倾听" : "先多了解一点",
               perspective: love
-                ? "通过双方都愿意的对话，了解彼此在乎什么。"
-                : "先找出一项缺少的信息，再重新看待选择。",
-              tradeoff: "这需要时间，也可能暂时得不到明确答案。",
+                ? "找个两个人都想聊的时候，也许能更懂彼此在意什么。"
+                : "有时多知道一件事，就更好选了。",
+              tradeoff: "答案可能得等一等。",
               experiment: love
-                ? "写下一个可以在合适时机提出的开放式问题。"
-                : "写下一项尚未确认的信息，以及可以向谁了解。",
+                ? "先写下一个你想问的问题，等两个人都有空再聊。"
+                : "先写下你还想知道的一件事，再想想可以问谁。",
             },
             {
               title: love ? "说清自己的需要" : "先试一小步",
               perspective: love
-                ? "探索自己的需要，以及希望表达的边界。"
-                : "用一个可撤回的小尝试，了解自己的真实感受。",
-              tradeoff: "一个小尝试，无法回答问题的所有部分。",
+                ? "先想想你想要什么，又有哪些事你希望对方尊重。"
+                : "可以先试一点点，看看这个想法值不值得再花时间。",
+              tradeoff: "先把它当作一个线索就好。",
               experiment: love
                 ? "补完这句话：如果能够……，我会感到更自在。"
-                : "选一个十分钟内能完成、不花钱也不作承诺的小尝试。",
+                : "挑一件十分钟内能做、也不用花钱的事试试。",
             },
           ],
         };
@@ -171,13 +173,30 @@ async function generate(original: any, language: Lang) {
     if (!row) throw notFound("Reading not found or expired.");
     if (row.glimpse_json) return { row, unavailable: false };
     let glimpse: OracleGlimpse;
+    const localContext = await getLocalContext(
+      [row.question, row.context ?? ""],
+      language,
+    );
+    const cafe = localContext?.cafe;
+    const fallback = () => ({
+      ...editorialGlimpse(language, row.topic === "love"),
+      ...(cafe ? { cafe } : {}),
+    });
     try {
       const result = await generateJson("intake", {
         system:
           ORACLE_RULES +
           `
-Create a FREE short personal reflection and TWO EXPLORABLE PATHS. Respond directly to at least one specific detail in the supplied question/context. Reflect a possible tension tentatively; never infer unstated emotions or facts. The user can disagree. Use the exact supplied hexagram only as a symbolic lens.
-The reflection is 1-2 short sentences. The question is one useful, concrete question. Each door has a brief title, a perspective (what it explores), a tradeoff (what remains uncertain or costs effort), and an experiment (one specific, safe, reversible action that takes under ten minutes). The two doors must be meaningfully different approaches to the user's actual question, not good/bad outcomes, a verdict, a factual prediction, or pressure to choose. They are thought experiments. Do not tell users to buy, invest, break up, resign or make irreversible decisions. Do not force a binary if the question has more possibilities. Keep the WHOLE answer under 260 English words or 500 Chinese characters. No markdown.\n` +
+Create a FREE short personal reflection, one sharp teaser for the deeper reading, and TWO EXPLORABLE PATHS.
+Do NOT merely restate or summarize what the user already wrote. Instead, use the supplied hexagram as a symbolic mirror to name the HIDDEN TENSION or unspoken tradeoff sitting underneath their dilemma (tentatively — use phrasing like "perhaps the harder part isn't X, it's Y"; never assert unstated emotions or facts, and the user can disagree).
+Write in crisp, human, high-clarity sentences with zero clichés or therapy-speak. Skip abstract phrases such as “explore a possibility” or “take a small reversible action” in the reply itself.
+- reflection: 1-2 incisive sentences that make the user pause and feel genuinely seen.
+- question: one specific, pause-worthy mirror question they haven't asked themselves yet (never generic like "what matters most to you?").
+- deepTeaser: one intriguing 10-18 word sentence hinting at what the moving lines / transformed hexagram (or core hexagram pattern) reveal in the full deep reading — specific to their situation, never hype or fear-mongering.
+- doors: two meaningfully different approaches with short plain-language titles, perspective + tradeoff as two natural sentences without labels, and experiment as one friendly, safe action they can try in under ten minutes (one action, never a checklist).
+Do not give verdicts, factual predictions, pressure, or tell users to buy, invest, break up, resign or make irreversible decisions. Keep the whole answer under 200 English words or 400 Chinese characters. No markdown.\n` +
+          LOCAL_CONTEXT_INSTRUCTIONS +
+          "\nThis reflection is saved and may be read later. If you mention a weather forecast, give the local date and time it is for.\n" +
           ORACLE_LANGUAGE[language],
         messages: [
           {
@@ -187,16 +206,18 @@ The reflection is 1-2 short sentences. The question is one useful, concrete ques
               question: row.question,
               context: row.context,
               cast: row.basis_json,
+              localContext,
             }),
           },
         ],
         schema: {
           type: "object",
           additionalProperties: false,
-          required: ["reflection", "question", "doors"],
+          required: ["reflection", "question", "deepTeaser", "doors"],
           properties: {
             reflection: { type: "string" },
             question: { type: "string" },
+            deepTeaser: { type: "string" },
             doors: {
               type: "array",
               minItems: 2,
@@ -212,7 +233,7 @@ The reflection is 1-2 short sentences. The question is one useful, concrete ques
         return {
           row: {
             ...row,
-            glimpse_json: editorialGlimpse(language, row.topic === "love"),
+            glimpse_json: fallback(),
           },
           unavailable: true,
         };
@@ -231,6 +252,7 @@ The reflection is 1-2 short sentences. The question is one useful, concrete ques
         })) as OracleGlimpse["doors"],
         aiGenerated: true,
         generator: `${result.provider}:${result.model}`,
+        ...(cafe ? { cafe } : {}),
       };
     } catch {
       // Keep casting usable; a later explicit retry can request the real AI again.
@@ -243,7 +265,7 @@ The reflection is 1-2 short sentences. The question is one useful, concrete ques
       return {
         row: {
           ...live,
-          glimpse_json: editorialGlimpse(language, row.topic === "love"),
+          glimpse_json: fallback(),
         },
         unavailable: true,
       };

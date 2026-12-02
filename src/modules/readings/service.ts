@@ -186,7 +186,7 @@ export async function markOrderPaid(
     const order = await one(
       c,
       `UPDATE orders SET status='paid',stripe_payment_intent=COALESCE($2,stripe_payment_intent),tax=$3,updated_at=now()
-      WHERE id=$1 AND status IN ('pending','canceled') RETURNING id`,
+      WHERE id=$1 AND status IN ('pending','canceled') RETURNING id,user_id,amount`,
       [orderId, paymentIntent ?? null, tax],
     );
     if (!order) return false;
@@ -199,8 +199,15 @@ export async function markOrderPaid(
       [orderId],
     );
     if (legacy) await enqueue("legacy", legacy.id, c);
-    else if (oracle) await enqueue("oracle", oracle.id, c);
-    else {
+    else if (oracle) {
+      await enqueue("oracle", oracle.id, c);
+      if (order.amount === 999 && order.user_id) {
+        await c.query(
+          `INSERT INTO inventory(user_id,reward_id) SELECT $1,'free-reading' FROM generate_series(1,4)`,
+          [order.user_id],
+        );
+      }
+    } else {
       await c.query(
         `UPDATE orders SET refund_reason='unattached_payment' WHERE id=$1`,
         [orderId],
